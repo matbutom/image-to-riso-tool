@@ -44,7 +44,7 @@
     />
     <!-- Material Symbols, only the icons used here -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&icon_names=add,arrow_forward,chevron_left,chevron_right,close,colorize,crop_landscape,crop_portrait,description,download,expand_more,grain,image,movie,palette,redo,remove,undo,upload_file,visibility,visibility_off&display=block"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&icon_names=add,arrow_downward,arrow_forward,arrow_upward,chevron_left,chevron_right,close,colorize,crop_landscape,crop_portrait,description,download,expand_more,grain,image,layers,movie,palette,redo,remove,undo,upload_file,visibility,visibility_off&display=block"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="css/style.css" />
@@ -77,12 +77,13 @@
               <span class="ms step-caret" aria-hidden="true">expand_more</span>
             </summary>
             <div class="step-body">
-              <div class="row">
+              <div class="field field-first">
                 <span class="row-label">Proyecto</span>
                 <div class="seg" id="toggle-project">
                   <button class="seg-btn" type="button" data-value="poster">Póster</button>
                   <button class="seg-btn" type="button" data-value="zine" title="Fanzine de 8 páginas en una hoja">Fanzine</button>
                   <button class="seg-btn" type="button" data-value="flip" title="Flipbook a partir de un video">Flipbook</button>
+                  <button class="seg-btn" type="button" data-value="collage" title="Varias imágenes, cada una en su tinta">Collage</button>
                 </div>
               </div>
 
@@ -116,6 +117,22 @@
                 <p class="meta" id="meta-zine"></p>
                 <span class="row-label tray-label">Sin asignar</span>
                 <div class="zine-tray" id="zine-tray" aria-label="imágenes sin asignar"></div>
+              </div>
+
+              <!-- collage: free layout, one ink per image (collage.js) -->
+              <div class="project-panel" id="panel-collage" hidden>
+                <button class="btn btn-primary" id="btn-collage-add" type="button">
+                  <span class="ms" aria-hidden="true">upload_file</span>Agregar imágenes
+                </button>
+                <input
+                  type="file"
+                  id="collage-input"
+                  accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
+                  multiple
+                  hidden
+                />
+                <p class="meta" id="meta-collage"></p>
+                <div id="collage-list"></div>
               </div>
 
               <!-- flipbook: video → frames (flip.js) -->
@@ -405,6 +422,9 @@
 
       <main class="canvas-area" id="canvas-area">
         <button class="help-btn" id="btn-help" type="button" aria-label="cómo se usa" title="Cómo se usa (?)">?</button>
+        <button class="pages-toggle" id="btn-pages" type="button" aria-label="páginas" title="Páginas separadas">
+          <span class="ms" aria-hidden="true">layers</span>
+        </button>
         <div class="canvas-wrapper" id="canvas-wrapper"></div>
         <div class="loupe" id="loupe" hidden aria-hidden="true">
           <span class="loupe-swatch"></span><span class="loupe-hex"></span>
@@ -436,6 +456,19 @@
           </button>
         </div>
       </main>
+
+      <!-- page viewer: one thumbnail per printed page (pages.js) -->
+      <aside class="pages" id="pages-panel" aria-label="páginas">
+        <div class="pages-head">
+          <span class="row-label">Páginas</span>
+          <div class="seg" id="toggle-pages-mode">
+            <button class="seg-btn" type="button" data-value="bn" title="másters para la riso: negro = tinta">B/N</button>
+            <button class="seg-btn" type="button" data-value="color" title="cada capa en su tinta">Color</button>
+          </div>
+        </div>
+        <div class="pages-list" id="pages-list"></div>
+        <p class="meta pages-hint">clic en una página para verla sola</p>
+      </aside>
     </div>
 
     <!-- mini tutorial (help.js) -->
@@ -448,7 +481,7 @@
       <ol class="help-steps">
         <li>
           <span class="step-num">01</span>
-          <div><b>Imagen.</b> Elige el proyecto: <em>Póster</em> (una imagen), <em>Fanzine</em> (8 páginas en una hoja) o <em>Flipbook</em> (a partir de un video). Sube tus archivos o arrástralos al lienzo.</div>
+          <div><b>Imagen.</b> Elige el proyecto: <em>Póster</em> (una imagen), <em>Fanzine</em> (8 páginas en una hoja), <em>Flipbook</em> (a partir de un video) o <em>Collage</em> (varias imágenes que mueves en la hoja, cada una en su propia tinta). Sube tus archivos o arrástralos al lienzo.</div>
         </li>
         <li>
           <span class="step-num">02</span>
@@ -464,7 +497,7 @@
         </li>
         <li>
           <span class="step-num">05</span>
-          <div><b>Exportar.</b> Los <em>Másters b/n</em> son los que van a la riso (negro = 100 % de tinta). <em>Color</em> y <em>Capas color</em> sirven para ver cómo va a quedar. Todo a 300 dpi, en PDF o PNG.</div>
+          <div><b>Exportar.</b> Los <em>Másters b/n</em> son los que van a la riso (negro = 100 % de tinta). <em>Color</em> y <em>Capas color</em> sirven para ver cómo va a quedar. Todo a 300 dpi, en PDF o PNG. El panel <em>Páginas</em> (a la derecha) muestra cada página en B/N o en color; un clic la muestra sola en el lienzo.</div>
         </li>
       </ol>
       <p class="help-keys">
@@ -489,6 +522,8 @@
     <script src="js/sketch.js"></script>
     <script src="js/zine.js"></script>
     <script src="js/flip.js"></script>
+    <script src="js/collage.js"></script>
+    <script src="js/pages.js"></script>
     <script src="js/recolor.js"></script>
     <script src="js/zoom.js"></script>
     <script src="js/mobile.js"></script>

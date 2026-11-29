@@ -37,7 +37,8 @@ const STAGE = { COMPOSITE: 0, PAINT: 1, SCREEN: 2, REBUILD: 3 };
 // ── STATE ───────────────────────────────────────
 
 const state = {
-  project: "poster", // poster | zine (8-page fanzine, zine.js) | flip (flipbook from a video, flip.js)
+  project: "poster", // poster | zine (8-page fanzine, zine.js) | flip (flipbook, flip.js) | collage (collage.js)
+  collage: { items: [] }, // free layout: { id, img, x, y, w, rot, ink: uid | "auto", amount, invert }
   zine: { pages: [null, null, null, null, null, null, null, null], tray: [] }, // image ids
   // flipbook: frame size s|m|l, margin X (left binding strip) and Y (above + below) in mm, marks layer uid
   flip: { size: "auto", binding: 10, marginY: 0, marks: "auto" }, // size: auto (fills the sheet) | s | m | l
@@ -111,19 +112,22 @@ function draw() {
   fitCanvas();
 
   if (srcImg && work) {
-    // Equivalent to drawRiso(), but skipping hidden layers
-    blendMode(MULTIPLY);
-    state.layers.forEach((L, i) => {
-      const ch = Riso.channels[i];
-      if (L.visible && ch) image(ch, 0, 0);
-    });
-    blendMode(BLEND);
+    if (!drawSoloLayer()) {
+      // Equivalent to drawRiso(), but skipping hidden layers
+      blendMode(MULTIPLY);
+      state.layers.forEach((L, i) => {
+        const ch = Riso.channels[i];
+        if (L.visible && ch) image(ch, 0, 0);
+      });
+      blendMode(BLEND);
+    }
   } else {
     drawEmptyState();
   }
 
   drawPrintableGuide();
   if (state.project === "zine") drawZineGuides();
+  if (state.project === "collage") drawCollageOverlay();
 }
 
 // Display size: the base preview size shrunk (never enlarged) to fit the area,
@@ -164,6 +168,7 @@ function drawEmptyState() {
     flip: flipVideo.el
       ? ["Elige el tramo y extrae los frames", "en 01 Imagen: marca inicio y fin, cuántos frames y Extraer"]
       : ["Arrastra un video", "o haz clic para elegir uno · MP4, WebM o MOV"],
+    collage: ["Arrastra imágenes para el collage", "o haz clic para elegir varias · cada una puede ir en su propia tinta"],
   }[state.project];
   text(msg[0], cx, cy + 18 * q);
   textStyle(NORMAL);
@@ -198,6 +203,11 @@ function syncSource() {
     const sheet = ensureZineSheet();
     srcImg = sheet ? sheet.img : null;
     srcInfo = sheet ? { name: `fanzine · ${zineAssignedCount()} de ${ZINE_PAGES} páginas`, w: srcImg.width, h: srcImg.height } : null;
+  } else if (state.project === "collage") {
+    const sheet = ensureCollageSheet();
+    srcImg = sheet ? sheet.img : null;
+    const n = state.collage.items.length;
+    srcInfo = sheet ? { name: `collage · ${n} imagen${n === 1 ? "" : "es"}`, w: srcImg.width, h: srcImg.height } : null;
   } else if (state.project === "flip") {
     const sheet = ensureFlipSheet();
     srcImg = sheet ? sheet.img : null;
@@ -219,6 +229,7 @@ function zinePageMeta() {
 function fileTag() {
   if (state.project === "zine") return `${state.format}_fanzine`;
   if (state.project === "flip") return `${state.format}_flipbook`;
+  if (state.project === "collage") return `${state.format}_collage`;
   return state.format;
 }
 
@@ -447,7 +458,15 @@ function computeInkMaps(img, wanted = () => true) {
   const n = img.width * img.height;
   img.loadPixels();
   const px = img.pixels;
+  const maps =
+    state.project === "collage"
+      ? collageInkMaps(img.width, img.height, wanted, separatePixels) // each image on its own ink
+      : separatePixels(px, n, wanted);
+  return applyColorRules(maps, px, n); // eyedropper replacements (recolor.js)
+}
 
+// Colour → coverage per layer with the current separation mode
+function separatePixels(px, n, wanted) {
   let maps;
   if (state.mode === "auto" && state.remap) {
     const inks = state.layers.map((L) => inkBySlug(L.ink).rgb);
@@ -467,7 +486,7 @@ function computeInkMaps(img, wanted = () => true) {
       return ink;
     });
   }
-  return applyColorRules(maps, px, n); // eyedropper replacements (recolor.js)
+  return maps;
 }
 
 // ── SCREENING ───────────────────────────────────
@@ -692,6 +711,7 @@ function runPipeline(stage) {
   }
 
   redraw();
+  renderPageViewer();
 }
 
 // Debounced, coalesced recompute. The status is painted before the work starts.
@@ -839,6 +859,7 @@ async function loadFile(file) {
   if (!file || busy) return;
   if (state.project === "zine") return addZineFiles([file]);
   if (state.project === "flip") return loadFlipVideo(file);
+  if (state.project === "collage") return addCollageFiles([file]);
   const isPDF = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   if (!isPDF && !/^image\/(jpeg|png|webp)$/.test(file.type)) {
     setStatus("formato no soportado: usa JPG, PNG, WebP o PDF");
@@ -1220,9 +1241,10 @@ function bindUI() {
   const area = $("canvas-area");
   // Empty canvas: a click anywhere opens the file picker
   area.addEventListener("click", (e) => {
-    if (srcImg || busy || e.target.closest(".zoom-controls, .history-controls, .sheet-nav, .help-btn")) return;
+    if (srcImg || busy || e.target.closest(".zoom-controls, .history-controls, .sheet-nav, .help-btn, .pages-toggle")) return;
     if (state.project === "zine") openZinePicker();
     else if (state.project === "flip") $("flip-input").click();
+    else if (state.project === "collage") $("collage-input").click();
     else $("file-input").click();
   });
 
@@ -1256,6 +1278,7 @@ function bindUI() {
     area.classList.remove("dragging");
     if (state.project === "zine") addZineFiles(e.dataTransfer.files);
     else if (state.project === "flip") loadFlipVideo(e.dataTransfer.files[0]);
+    else if (state.project === "collage") addCollageFiles(e.dataTransfer.files);
     else loadFile(e.dataTransfer.files[0]);
   });
   // Don't let a file dropped elsewhere navigate away from the tool
@@ -1310,6 +1333,7 @@ function bindUI() {
       recordHistory();
       renderLayers();
       redraw(); // composite only
+      renderPageViewer();
     } else if (act === "channel") {
       const v = parseInt(btn.dataset.value, 10);
       if (state.mode === "cmyk") L.cmyk = v;
@@ -1372,6 +1396,8 @@ function bindUI() {
   bindZineUI();
   bindFlipUI();
   bindRecolorUI();
+  bindCollageUI();
+  bindPagesUI();
 
   // Format
   onPick("toggle-format", (v) => {
@@ -1424,13 +1450,16 @@ function syncUI() {
   syncSource();
   const zine = state.project === "zine";
   const flip = state.project === "flip";
+  const collage = state.project === "collage";
   setActive("toggle-project", state.project);
-  $("panel-poster").hidden = zine || flip;
+  $("panel-poster").hidden = zine || flip || collage;
   $("panel-zine").hidden = !zine;
   $("panel-flip").hidden = !flip;
+  $("panel-collage").hidden = !collage;
   $("flip-layout").hidden = !flip;
-  $("row-fit").hidden = flip; // flipbook frames keep the video's proportion
+  $("row-fit").hidden = flip || collage; // flipbook frames keep their proportion; collage items are placed by hand
   if (zine) renderZine();
+  if (collage) renderCollageList();
   if (flip) syncFlipUI();
   else $("sheet-nav").hidden = true;
   $("toggle-orientation").classList.toggle("is-locked", zine);
