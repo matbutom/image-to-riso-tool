@@ -84,6 +84,7 @@
                   <button class="seg-btn" type="button" data-value="zine" title="Fanzine de 8 páginas en una hoja">Fanzine</button>
                   <button class="seg-btn" type="button" data-value="flip" title="Flipbook a partir de un video">Flipbook</button>
                   <button class="seg-btn" type="button" data-value="collage" title="Varias imágenes, cada una en su tinta">Collage</button>
+                  <button class="seg-btn" type="button" data-value="notebook" title="Libretas A6 o A5: portadas con sangrado e interiores, con marcas de corte">Libreta</button>
                 </div>
               </div>
 
@@ -133,6 +134,75 @@
                 />
                 <p class="meta" id="meta-collage"></p>
                 <div id="collage-list"></div>
+              </div>
+
+              <!-- notebooks: covers + inside pages, as many as fit per sheet (notebook.js) -->
+              <div class="project-panel" id="panel-notebook" hidden>
+                <div class="row">
+                  <span class="row-label">Tamaño</span>
+                  <div class="seg" id="toggle-nb-size">
+                    <button class="seg-btn" type="button" data-value="A6" title="105 × 148 mm">A6</button>
+                    <button class="seg-btn" type="button" data-value="A5" title="148 × 210 mm">A5</button>
+                  </div>
+                </div>
+
+                <div class="sub-head">
+                  <span class="row-label">Portadas</span>
+                  <span class="meta-inline" id="meta-nb-covers"></span>
+                </div>
+                <div class="nb-list" id="nb-covers" aria-label="portadas"></div>
+                <button class="btn btn-primary" id="btn-nb-covers" type="button">
+                  <span class="ms" aria-hidden="true">upload_file</span>Subir portadas
+                </button>
+                <input type="file" id="nb-cover-input" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple hidden />
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span class="row-label" title="la portada se extiende más allá del corte para que no queden bordes blancos">Sangrado</span>
+                    <span class="slider-value" id="val-nb-bleed"></span>
+                  </div>
+                  <input type="range" id="slider-nb-bleed" min="0" max="5" step="0.5" />
+                </div>
+
+                <div class="sub-head">
+                  <span class="row-label">Interior</span>
+                  <span class="meta-inline" id="meta-nb-inside"></span>
+                </div>
+                <div class="nb-list" id="nb-inside" aria-label="diseños de interior"></div>
+                <div class="nb-patterns" id="nb-patterns">
+                  <button class="btn btn-ghost btn-small" type="button" data-pattern="dots">+ Puntos</button>
+                  <button class="btn btn-ghost btn-small" type="button" data-pattern="lines">+ Líneas</button>
+                  <button class="btn btn-ghost btn-small" type="button" data-pattern="grid">+ Cuadrícula</button>
+                  <button class="btn btn-ghost btn-small" type="button" id="btn-nb-inside">
+                    <span class="ms" aria-hidden="true">upload_file</span>Subir
+                  </button>
+                </div>
+                <input type="file" id="nb-inside-input" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple hidden />
+                <div id="nb-pattern-opts">
+                  <div class="slider-row">
+                    <div class="slider-head">
+                      <span class="row-label">Espaciado</span>
+                      <span class="slider-value" id="val-nb-spacing"></span>
+                    </div>
+                    <input type="range" id="slider-nb-spacing" min="3" max="10" step="0.5" />
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head">
+                      <span class="row-label" title="grosor de las líneas; los puntos miden el triple">Grosor</span>
+                      <span class="slider-value" id="val-nb-weight"></span>
+                    </div>
+                    <input type="range" id="slider-nb-weight" min="0.1" max="0.6" step="0.05" />
+                  </div>
+                  <div class="field">
+                    <span class="row-label" title="se imprimen sólidos, sin trama, en una sola tinta">Puntos y líneas en</span>
+                    <div class="seg" id="toggle-nb-ink"></div>
+                  </div>
+                </div>
+
+                <p class="meta" id="meta-nb-layout"></p>
+                <div class="field">
+                  <span class="row-label">Marcas de corte en</span>
+                  <div class="seg" id="toggle-nb-marks"></div>
+                </div>
               </div>
 
               <!-- flipbook: video → frames (flip.js) -->
@@ -333,6 +403,7 @@
                 <div class="seg" id="toggle-fit">
                   <button class="seg-btn" type="button" data-value="contain" title="Muestra la imagen completa">Contener</button>
                   <button class="seg-btn" type="button" data-value="cover" title="Cubre el área imprimible y recorta lo que sobra">Rellenar</button>
+                  <button class="seg-btn" type="button" data-value="bleed" title="Cubre la hoja completa, sin márgenes; la línea punteada marca hasta dónde imprime la riso">A sangre</button>
                 </div>
               </div>
 
@@ -481,7 +552,7 @@
       <ol class="help-steps">
         <li>
           <span class="step-num">01</span>
-          <div><b>Imagen.</b> Elige el proyecto: <em>Póster</em> (una imagen), <em>Fanzine</em> (8 páginas en una hoja), <em>Flipbook</em> (a partir de un video) o <em>Collage</em> (varias imágenes que mueves en la hoja, cada una en su propia tinta). Sube tus archivos o arrástralos al lienzo.</div>
+          <div><b>Imagen.</b> Elige el proyecto: <em>Póster</em> (una imagen), <em>Fanzine</em> (8 páginas en una hoja), <em>Flipbook</em> (a partir de un video) <em>Collage</em> (varias imágenes que mueves en la hoja, cada una en su propia tinta) o <em>Libreta</em> (portadas e interiores A6 o A5, con sangrado y marcas de corte). Sube tus archivos o arrástralos al lienzo.</div>
         </li>
         <li>
           <span class="step-num">02</span>
@@ -523,6 +594,7 @@
     <script src="js/zine.js"></script>
     <script src="js/flip.js"></script>
     <script src="js/collage.js"></script>
+    <script src="js/notebook.js"></script>
     <script src="js/pages.js"></script>
     <script src="js/recolor.js"></script>
     <script src="js/zoom.js"></script>

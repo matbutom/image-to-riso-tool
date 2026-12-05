@@ -11,8 +11,6 @@
   const wrapper = document.getElementById("canvas-wrapper");
   const label = document.getElementById("zoom-level");
   let z = 1;
-  const BASE = window.BASE_PREVIEW_QUALITY || 1; // 2 on retina screens (sketch.js)
-  let quality = BASE; // preview resolution multiplier currently rendered
   let qualityTimer = null;
   let tx = 0;
   let ty = 0;
@@ -23,21 +21,21 @@
     const c = canvas();
     if (!c) return;
     if (z === 1) tx = ty = 0;
+    window.previewZoom = z;
     c.style.transformOrigin = "50% 50%";
     c.style.transform = z === 1 ? "" : `translate(${tx}px, ${ty}px) scale(${z})`;
     area.classList.toggle("zoomed", z > 1);
     if (label) label.textContent = `${Math.round(z * 100)}%`;
   }
 
-  // Once zoom settles, re-render the preview with more pixels so the screens
-  // are sharp instead of an enlarged low-res bitmap (1x, 2x or 3x ≈ export size)
+  // Once zoom or the window settles, re-render the preview at the resolution
+  // it is shown at (device pixels × zoom), so the screens stay sharp instead
+  // of an enlarged or shrunk bitmap (sketch.js: previewQualityFor)
   function scheduleQuality() {
     clearTimeout(qualityTimer);
     qualityTimer = setTimeout(() => {
-      const q = Math.max(BASE, Math.min(3, Math.ceil(z - 0.01)));
-      if (q === quality || !window.setPreviewQuality) return;
-      quality = q;
-      window.setPreviewQuality(q);
+      if (!window.setPreviewQuality || !window.previewQualityFor) return;
+      window.setPreviewQuality(window.previewQualityFor(z));
       apply();
     }, 350);
   }
@@ -151,6 +149,8 @@
     clampPan();
     apply();
   });
+  // The area changes size with the window, the page viewer or the sidebar
+  if (window.ResizeObserver) new ResizeObserver(scheduleQuality).observe(wrapper);
   new MutationObserver(apply).observe(wrapper, { childList: true });
   apply();
 })();

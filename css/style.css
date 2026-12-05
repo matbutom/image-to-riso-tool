@@ -785,6 +785,63 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   background: var(--yellow);
 }
 
+/* notebooks (notebook.js): 4 tiles per part, upload / pattern buttons */
+.nb-list {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.nb-tile {
+  position: relative;
+  aspect-ratio: 105 / 148;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0;
+  background: #fff;
+  border: 1px solid var(--blue);
+  user-select: none;
+}
+
+.nb-tile img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.nb-tile.empty {
+  cursor: pointer;
+  border-style: dashed;
+  border-color: var(--blue-60);
+  color: var(--blue-60);
+  background: var(--paper);
+}
+
+.nb-tile.empty:hover {
+  background: var(--yellow-35);
+  color: var(--blue);
+}
+
+.nb-tile:hover .slot-x {
+  display: inline-flex;
+}
+
+.nb-patterns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.nb-patterns .ms {
+  font-size: 16px;
+}
+
 /* click-to-swap selection and drop targets */
 .zine-slot.selected,
 .tray-item.selected {

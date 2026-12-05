@@ -80,7 +80,12 @@ function renderPageViewer() {
   }
   if (pagesSolo >= state.layers.length) pagesSolo = -1;
   const color = pagesMode === "color";
-  const sheet = state.project === "flip" && flipSheetCount() > 1 ? ` · hoja ${flipSheetIndex + 1}` : "";
+  const sheet =
+    state.project === "flip" && flipSheetCount() > 1
+      ? ` · hoja ${flipSheetIndex + 1}`
+      : state.project === "notebook" && notebookSheetCount() > 1
+        ? ` · ${notebookSheetName(notebookSheetIndex).replace(/ de \d+/, "")}`
+        : "";
   list.innerHTML = "";
 
   const add = (label, sub, active, dim, paint, onClick) => {

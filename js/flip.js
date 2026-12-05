@@ -202,9 +202,10 @@ function flipFramesSample() {
 // ── MARKS + NUMBERS (printed in one ink layer) ──
 
 // Layer index that carries marks and numbers: the chosen one, or the darkest ink
-function flipMarksLayer(candidates = state.layers.map((_, i) => i)) {
-  if (state.flip.marks !== "auto") {
-    const i = state.layers.findIndex((L) => String(L.uid) === String(state.flip.marks));
+// (choice: "auto" or a layer uid; notebook.js passes its own)
+function flipMarksLayer(candidates = state.layers.map((_, i) => i), choice = state.flip.marks) {
+  if (choice !== "auto") {
+    const i = state.layers.findIndex((L) => String(L.uid) === String(choice));
     if (i >= 0) return i;
   }
   let best = -1;
@@ -493,6 +494,7 @@ function bindFlipUI() {
   });
 
   const go = (d) => {
+    if (state.project !== "flip") return;
     const total = flipSheetCount();
     const next = Math.max(0, Math.min(total - 1, flipSheetIndex + d));
     if (next === flipSheetIndex) return;

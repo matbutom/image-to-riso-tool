@@ -14,15 +14,20 @@ const EXPORT_PX = { A4: [2480, 3508], A3: [3508, 4961] }; // 300 dpi, portrait
 const EXPORT_DPI = 300;
 
 const PREVIEW_LONG = 940; // preview canvas long side (keeps the image area under ~900 px)
-// Canvas resolution multiplier: 2 on retina/hi-dpi screens so the preview is
-// drawn at device resolution, raised further while zoomed in (see zoom.js)
-const BASE_PREVIEW_QUALITY = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
-window.BASE_PREVIEW_QUALITY = BASE_PREVIEW_QUALITY;
-let previewQuality = BASE_PREVIEW_QUALITY;
+// Canvas resolution multiplier (canvas px per base-preview px). It follows the
+// size the page is shown at and the screen's pixel ratio, so the canvas is
+// drawn 1:1 with device pixels (no blurry browser rescaling), and it rises
+// while zoomed in (see zoom.js)
+const PREVIEW_DPR = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+const MAX_DISPLAY_SCALE = 2; // the page may be shown up to 2x the base size on big screens
+const MAX_FIT_QUALITY = 3;
+const MAX_ZOOM_QUALITY = 4; // ≈ A4 export resolution
+let previewQuality = 1;
 // Halftone / dither are computed at this many pixels per base-preview pixel,
 // in the preview and in exports alike: finer dot edges, same screen and lpi
 const SCREEN_SUPERSAMPLE = 2;
-const MAX_PREVIEW_IMG = 900; // max long side of the preview working image
+const MAX_SEPARATION_PX = 1800; // max long side of the preview separation (ink maps)
+const MAX_SCREEN_PX = 3600; // max long side of the preview screens
 const MAX_LAYERS = 4;
 const HALFTONE_THRESHOLD = 127; // p5.riso halftoneImage() "intensity": binarises the dots
 const DEFAULT_ANGLES = [15, 75, 0, 45];
@@ -37,18 +42,22 @@ const STAGE = { COMPOSITE: 0, PAINT: 1, SCREEN: 2, REBUILD: 3 };
 // ── STATE ───────────────────────────────────────
 
 const state = {
-  project: "poster", // poster | zine (8-page fanzine, zine.js) | flip (flipbook, flip.js) | collage (collage.js)
+  project: "poster", // poster | zine (8-page fanzine, zine.js) | flip (flipbook, flip.js) | collage (collage.js) | notebook (notebook.js)
   collage: { items: [] }, // free layout: { id, img, x, y, w, rot, ink: uid | "auto", amount, invert }
   zine: { pages: [null, null, null, null, null, null, null, null], tray: [] }, // image ids
   // flipbook: frame size s|m|l, margin X (left binding strip) and Y (above + below) in mm, marks layer uid
   flip: { size: "auto", binding: 10, marginY: 0, marks: "auto" }, // size: auto (fills the sheet) | s | m | l
+  // notebooks: size A6 | A5, bleed in mm, up to 4 covers (image ids) and 4 inside
+  // designs ({ kind: dots | lines | grid | img, img }), pattern spacing and line weight (mm),
+  // layer uids for the patterns and the cut marks
+  notebook: { size: "A6", bleed: 3, covers: [], inside: [], spacing: 5, weight: 0.2, ink: "auto", marks: "auto" },
   remap: false, // auto mode: false = mix inks, true = send each image colour to one ink (reassign)
   colorRules: [], // eyedropper replacements, see recolor.js: { id, rgb, target: uid | "paper", tol }
   workshop: "lab360", // default: Lab360 UDP inks (inks.js)
   mode: "auto", // auto | cmyk | rgb
   format: "A4",
   orientation: "portrait", // portrait | landscape
-  fit: "contain", // contain (whole image, may leave paper bands) | cover (fills the printable area, crops)
+  fit: "contain", // contain (whole image, may leave paper bands) | cover (fills the printable area, crops) | bleed (fills the whole sheet, no margins, crops)
   layers: [],
   // Global screening settings (layers may override them, except the angle which is always per layer)
   screen: {
@@ -88,6 +97,7 @@ HTMLCanvasElement.prototype.getContext = function (type, options) {
 // ── P5 ──────────────────────────────────────────
 
 function setup() {
+  previewQuality = previewQualityFor(1);
   const [w, h] = canvasSize();
   const cnv = createCanvas(w, h);
   pixelDensity(1);
@@ -130,14 +140,28 @@ function draw() {
   if (state.project === "collage") drawCollageOverlay();
 }
 
-// Display size: the base preview size shrunk (never enlarged) to fit the area,
-// with explicit width and height so the aspect ratio always holds.
+// CSS px per base-preview px: the page fills the canvas area (up to 2x)
+function displayScale() {
+  const box = $("canvas-wrapper").getBoundingClientRect();
+  const [bw, bh] = previewSize();
+  if (!box.width || !box.height) return 1;
+  return Math.min(MAX_DISPLAY_SCALE, box.width / bw, box.height / bh);
+}
+
+// Canvas resolution that maps 1:1 to device pixels at zoom z
+function previewQualityFor(z = 1) {
+  const cap = z > 1 ? MAX_ZOOM_QUALITY : MAX_FIT_QUALITY;
+  const q = displayScale() * PREVIEW_DPR * z;
+  return Math.min(cap, Math.max(0.5, Math.round(q * 1000) / 1000));
+}
+window.previewQualityFor = previewQualityFor;
+
+// Display size: the page fitted to the area, with explicit width and height
+// so the aspect ratio always holds (independent of the canvas resolution)
 function fitCanvas() {
   const c = drawingContext.canvas;
-  const box = c.parentElement.getBoundingClientRect();
-  const bw = width / previewQuality;
-  const bh = height / previewQuality;
-  const k = Math.min(1, box.width / bw, box.height / bh);
+  const [bw, bh] = previewSize();
+  const k = displayScale();
   c.style.setProperty("width", Math.floor(bw * k) + "px", "important");
   c.style.setProperty("height", Math.floor(bh * k) + "px", "important");
 }
@@ -190,7 +214,9 @@ function drawPrintableGuide() {
 
 // A zine is always printed on a landscape sheet
 function pageOrientation() {
-  return state.project === "zine" ? "landscape" : state.orientation;
+  if (state.project === "zine") return "landscape";
+  if (state.project === "notebook") return notebookLayout().orientation; // whichever fits more
+  return state.orientation;
 }
 
 function orient([a, b]) {
@@ -208,6 +234,10 @@ function syncSource() {
     srcImg = sheet ? sheet.img : null;
     const n = state.collage.items.length;
     srcInfo = sheet ? { name: `collage · ${n} imagen${n === 1 ? "" : "es"}`, w: srcImg.width, h: srcImg.height } : null;
+  } else if (state.project === "notebook") {
+    const sheet = ensureNotebookSheet();
+    srcImg = sheet ? sheet.img : null;
+    srcInfo = sheet ? { name: `libreta · ${notebookSheetName(notebookSheetIndex)}`, w: srcImg.width, h: srcImg.height } : null;
   } else if (state.project === "flip") {
     const sheet = ensureFlipSheet();
     srcImg = sheet ? sheet.img : null;
@@ -230,6 +260,7 @@ function fileTag() {
   if (state.project === "zine") return `${state.format}_fanzine`;
   if (state.project === "flip") return `${state.format}_flipbook`;
   if (state.project === "collage") return `${state.format}_collage`;
+  if (state.project === "notebook") return `${state.format}_libreta`;
   return state.format;
 }
 
@@ -246,12 +277,13 @@ function previewSize() {
 // Actual canvas size: the preview size times the zoom quality multiplier
 function canvasSize() {
   const [w, h] = previewSize();
-  return [w * previewQuality, h * previewQuality];
+  return [Math.round(w * previewQuality), Math.round(h * previewQuality)];
 }
 
 // Re-render the preview at a higher resolution (zoom.js calls this once zoom settles)
+// (small changes are ignored so resizing the window doesn't re-render all the time)
 window.setPreviewQuality = function (q) {
-  if (q === previewQuality) return;
+  if (Math.abs(q / previewQuality - 1) < 0.03) return;
   previewQuality = q;
   if (srcImg) schedule(STAGE.REBUILD);
   else resizeCanvas(...canvasSize());
@@ -268,6 +300,13 @@ function printableRect(pw, ph) {
   const sx = pw / mw;
   const sy = ph / mh;
   return { x: ((mw - aw) / 2) * sx, y: ((mh - ah) / 2) * sy, w: aw * sx, h: ah * sy };
+}
+
+// Area the image is placed in: the printable area, or the whole sheet when
+// "a sangre" (bleed) is on — poster and fanzine only
+function imageArea(pw, ph) {
+  const bleed = state.fit === "bleed" && (state.project === "poster" || state.project === "zine");
+  return bleed ? { x: 0, y: 0, w: pw, h: ph } : printableRect(pw, ph);
 }
 
 // Where the source goes inside area: rect = destination in whole pixels,
@@ -388,14 +427,15 @@ function renderSource(w, h, crop, img = srcImg) {
 }
 
 function buildWorkImage() {
-  const { rect, crop } = placeImage(printableRect(width, height), srcImg.width, srcImg.height);
-  // Separation always runs at base preview resolution (cheap); only the
-  // screens are drawn at the higher zoom resolution (ow x oh).
-  const base = Math.max(rect.w, rect.h) / previewQuality;
-  const s = Math.min(1, MAX_PREVIEW_IMG / base) / previewQuality;
+  const { rect, crop } = placeImage(imageArea(width, height), srcImg.width, srcImg.height);
+  // Separation runs at canvas resolution up to MAX_SEPARATION_PX (so the
+  // continuous tone is sharp); the screens are drawn at canvas resolution
+  // (ow x oh), which grows while zoomed in.
+  const long = Math.max(rect.w, rect.h);
+  const s = Math.min(1, MAX_SEPARATION_PX / long);
   const ww = Math.max(1, Math.round(rect.w * s));
   const wh = Math.max(1, Math.round(rect.h * s));
-  const so = Math.min(1, (MAX_PREVIEW_IMG * previewQuality) / Math.max(rect.w, rect.h));
+  const so = Math.min(1, MAX_SCREEN_PX / long);
   const ow = Math.max(1, Math.round(rect.w * so));
   const oh = Math.max(1, Math.round(rect.h * so));
   const g = renderSource(ww, wh, crop);
@@ -421,10 +461,11 @@ function buildWorkImage() {
 let remapState = { key: null, palette: [], plan: [], inks: [] };
 function remapFor(px, n, inks) {
   const flip = state.project === "flip" && flipFrames.length;
-  const key = flip ? flipFrames : srcImg;
+  const nb = state.project === "notebook" && notebookHasDesigns();
+  const key = flip ? flipFrames : nb ? notebookSampleKey() : srcImg;
   if (remapState.key !== key) {
     const maxColors = Math.min(8, state.layers.length + 3);
-    const sample = flip ? flipFramesSample() : { px, n };
+    const sample = flip ? flipFramesSample() : nb ? notebookSample() : { px, n };
     remapState = { key, palette: RisoSep.extractPalette(sample.px, sample.n, maxColors), plan: [], inks: [] };
   }
   remapState.plan = RisoSep.planRemap(remapState.palette, inks);
@@ -668,6 +709,7 @@ function grayToImage(gray, w, h) {
 function runPipeline(stage) {
   if (stage >= STAGE.REBUILD) {
     syncSource();
+    previewQuality = previewQualityFor(window.previewZoom || 1); // the page size may have changed
     const [w, h] = canvasSize();
     if (w !== width || h !== height) resizeCanvas(w, h);
     rebuildRisoLayers();
@@ -681,7 +723,7 @@ function runPipeline(stage) {
   if (srcImg && work) {
     if (stage >= STAGE.SCREEN) {
       const { img, pxScale, ow, oh, outScale } = work;
-      const marksIdx = state.project === "flip" ? flipMarksLayer() : -1;
+      const sheetIdx = state.project === "flip" ? flipSheetIndex : notebookSheetIndex;
       screenedImgs = state.layers.map((L, i) => {
         const cfg = screenOf(L);
         let gray;
@@ -695,7 +737,7 @@ function runPipeline(stage) {
           gw = ow;
           gh = oh;
         }
-        if (i === marksIdx) overlayFlipMarks(gray, gw, gh, flipSheetIndex);
+        overlaySheetMarks(gray, gw, gh, sheetIdx, i);
         return grayToImage(gray, gw, gh);
       });
     }
@@ -860,6 +902,7 @@ async function loadFile(file) {
   if (state.project === "zine") return addZineFiles([file]);
   if (state.project === "flip") return loadFlipVideo(file);
   if (state.project === "collage") return addCollageFiles([file]);
+  if (state.project === "notebook") return addNotebookFiles([file], "covers");
   const isPDF = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   if (!isPDF && !/^image\/(jpeg|png|webp)$/.test(file.type)) {
     setStatus("formato no soportado: usa JPG, PNG, WebP o PDF");
@@ -907,9 +950,19 @@ function inkSuffix(list) {
   return list.map((item, k) => `${k + 1}-${item.ink.slug}`).join("_");
 }
 
-// What gets exported: one source, or one per flipbook sheet (composed on demand)
+// What gets exported: one source, or one per flipbook / notebook sheet (composed on demand)
 function exportSheetCount() {
-  return state.project === "flip" ? flipSheetCount() : 1;
+  if (state.project === "flip") return flipSheetCount();
+  if (state.project === "notebook") return notebookSheetCount();
+  return 1;
+}
+
+// Burn what prints in solid ink into screened layer i: flipbook cut marks and
+// numbers, notebook cut marks and inside patterns
+function overlaySheetMarks(gray, w, h, sheet, i) {
+  if (state.project === "flip" && i === flipMarksLayer()) return overlayFlipMarks(gray, w, h, sheet);
+  if (state.project === "notebook") return overlayNotebook(gray, w, h, sheet, i);
+  return gray;
 }
 
 function sheetLabel(s, total) {
@@ -924,9 +977,10 @@ function sheetFile(s, total) {
 // Separate + screen the visible layers of one sheet at 300 dpi
 async function renderExportLayers(sheet = 0) {
   const total = exportSheetCount();
-  const img = state.project === "flip" ? composeFlipSheet(sheet) : srcImg;
+  const img =
+    state.project === "flip" ? composeFlipSheet(sheet) : state.project === "notebook" ? composeNotebookSheet(sheet) : srcImg;
   const [PW, PH] = exportSize();
-  const { rect, crop } = placeImage(printableRect(PW, PH), img.width, img.height);
+  const { rect, crop } = placeImage(imageArea(PW, PH), img.width, img.height);
   const pxScale = PW / previewSize()[0]; // scales halftone frequency / dither grain to match preview
   const visible = visibleLayers();
 
@@ -937,14 +991,13 @@ async function renderExportLayers(sheet = 0) {
   const maps = computeInkMaps(src, (i) => wantedIdx.has(i));
   src.remove();
 
-  const marksIdx = state.project === "flip" ? flipMarksLayer() : -1;
   const layers = [];
   for (let k = 0; k < visible.length; k++) {
     const { L, i } = visible[k];
     setStatus(`procesando…${sheetLabel(sheet, total)} trama capa ${k + 1}/${visible.length}`);
     await nextFrame();
     const gray = screenLayer(maps[i], rect.w, rect.h, screenOf(L), L.angle, pxScale);
-    if (i === marksIdx) overlayFlipMarks(gray, rect.w, rect.h, sheet); // cut marks + numbers, solid ink
+    overlaySheetMarks(gray, rect.w, rect.h, sheet, i); // cut marks, numbers, patterns: solid ink
     layers.push({ ink: inkBySlug(L.ink), density: L.density, gray });
     maps[i] = null;
   }
@@ -1245,6 +1298,7 @@ function bindUI() {
     if (state.project === "zine") openZinePicker();
     else if (state.project === "flip") $("flip-input").click();
     else if (state.project === "collage") $("collage-input").click();
+    else if (state.project === "notebook") $("nb-cover-input").click();
     else $("file-input").click();
   });
 
@@ -1279,6 +1333,7 @@ function bindUI() {
     if (state.project === "zine") addZineFiles(e.dataTransfer.files);
     else if (state.project === "flip") loadFlipVideo(e.dataTransfer.files[0]);
     else if (state.project === "collage") addCollageFiles(e.dataTransfer.files);
+    else if (state.project === "notebook") addNotebookFiles(e.dataTransfer.files, "covers");
     else loadFile(e.dataTransfer.files[0]);
   });
   // Don't let a file dropped elsewhere navigate away from the tool
@@ -1397,6 +1452,7 @@ function bindUI() {
   bindFlipUI();
   bindRecolorUI();
   bindCollageUI();
+  bindNotebookUI();
   bindPagesUI();
 
   // Format
@@ -1451,19 +1507,26 @@ function syncUI() {
   const zine = state.project === "zine";
   const flip = state.project === "flip";
   const collage = state.project === "collage";
+  const notebook = state.project === "notebook";
   setActive("toggle-project", state.project);
-  $("panel-poster").hidden = zine || flip || collage;
+  $("panel-poster").hidden = zine || flip || collage || notebook;
+  $("panel-notebook").hidden = !notebook;
   $("panel-zine").hidden = !zine;
   $("panel-flip").hidden = !flip;
   $("panel-collage").hidden = !collage;
   $("flip-layout").hidden = !flip;
-  $("row-fit").hidden = flip || collage; // flipbook frames keep their proportion; collage items are placed by hand
+  $("row-fit").hidden = flip || collage || notebook; // flipbook frames keep their proportion; collage items are placed by hand; notebooks have their own grid
   if (zine) renderZine();
   if (collage) renderCollageList();
   if (flip) syncFlipUI();
+  else if (notebook) syncNotebookUI();
   else $("sheet-nav").hidden = true;
-  $("toggle-orientation").classList.toggle("is-locked", zine);
-  $("toggle-orientation").title = zine ? "el fanzine se imprime en una hoja horizontal" : "";
+  $("toggle-orientation").classList.toggle("is-locked", zine || notebook);
+  $("toggle-orientation").title = zine
+    ? "el fanzine se imprime en una hoja horizontal"
+    : notebook
+      ? "la libreta usa la orientación donde caben más"
+      : "";
   $("meta-page").textContent = zine ? zinePageMeta() : "";
 
   setActive("toggle-workshop", state.workshop);

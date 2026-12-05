@@ -58,10 +58,10 @@ function ensureZineSheet() {
   return zineSheet;
 }
 
-// The sheet at 300 dpi, the size of the printable area (exports never upscale it)
+// The sheet at 300 dpi, the size of the image area (exports never upscale it)
 function composeZineSheet() {
   const [PW, PH] = exportSize();
-  const r = printableRect(PW, PH);
+  const r = imageArea(PW, PH);
   const W = Math.round(r.w);
   const H = Math.round(r.h);
   const g = createGraphics(W, H);
@@ -357,10 +357,10 @@ function bindZineUI() {
 
 // ── PREVIEW GUIDES (never exported) ─────────────
 
-// Fold lines, the cut and each page number, over the printable area
+// Fold lines, the cut and each page number, over the image area
 function drawZineGuides() {
   const q = previewQuality;
-  const r = printableRect(width, height);
+  const r = imageArea(width, height);
   const pw = r.w / 4;
   const ph = r.h / 2;
   const ctx = drawingContext;
