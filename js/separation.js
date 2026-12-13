@@ -272,26 +272,47 @@
     return maps;
   }
 
-  // ── auto · reassign: image colours → chosen inks ──
+  // ── auto · reassign: image colours → riso recipes ──
 
   /*
-    Instead of approximating every colour with a mix, the image's main colours
-    are each sent to ONE ink. Colours that clearly match an ink stay on it;
-    the rest go to the inks that are left, lightest colour to lightest ink.
-    Every pixel then prints its colour's ink at a strength given by how dark
-    it is relative to that colour (the pure colour = 100 %).
+    Instead of approximating every pixel with a free mix, the image's main
+    colours (k-means palette) each get a RECIPE: flat coverages of the chosen
+    inks, overprinted the riso way. A colour an ink already matches prints on
+    that ink alone (a pink stays 100 % pink, never pink rebuilt from other
+    inks); any other colour gets the closest overprint of few inks (green =
+    blue + yellow, red = pink + yellow…). Colours no recipe can get near (a
+    yellow with no yellow ink) go to the ink closest in hue (yellow → pink,
+    green → blue), at the colour's darkness.
+    Every pixel then prints its colour's recipe scaled by how dark it is
+    relative to that colour, so strokes and texture survive.
   */
-  const REMAP_MATCH_DE = 30; // a colour this close to an ink keeps that ink
-  const REMAP_FREE_BONUS = 12; // lightness (L*) advantage of an ink no colour uses yet (greys, blacks)
+  const REMAP_LEVELS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+  const REMAP_EXTRA_INK = 9; // cost (ΔE) of each ink beyond the first: overprint only when clearly better
+  const REMAP_INK_COST = 2; // cost (ΔE) of 100 % ink: among similar recipes take the lighter stack
+  const REMAP_SNAP_DE = 20; // a single ink (at some %) this close keeps the colour on that ink alone
+  const REMAP_FAR_DE = 38; // beyond this no recipe resembles the colour: fall back to the closest hue
+  const REMAP_DARK_L = 30; // colours this dark may use one more ink (near-blacks)
+  const REMAP_FREE_HUE = 10; // fallback: advantage of an ink no colour uses yet (keeps colours apart)
+  const REMAP_HUE_C = 50; // fallback: hue counts fully from this chroma up, less for duller colours
   const REMAP_NEUTRAL_C = 15; // chroma under this = grey / black / brown-ish neutral
-  const REMAP_SIGMA = 16; // softness of the blend between neighbouring colours (ΔE)
+  const REMAP_SIGMA = 10; // softness of the blend between neighbouring colours (ΔE, mostly hue)
+  const REMAP_ANCHOR_L = 0.35; // pixel → colour: lightness counts little (strength already follows it),
+  // so a dark stroke of a grey dog stays grey instead of joining a dark green
   const REMAP_PAPER_SIGMA = 6; // the paper only pulls near-white pixels (no halos at colour edges)
+  const REMAP_MAX_STRENGTH = 2; // pixels darker than their colour can push partial inks up to 100 %
   const REMAP_MIN_SHARE = 0.01; // colours under 1 % of the inked area (paper excluded) are merged away
   const REMAP_LUT_N = 33;
   const PAPER_LAB = [100, 0, 0];
 
   const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   const isPaper = (c) => c[0] > 92 && Math.hypot(c[1], c[2]) < 10;
+  // recipe matching distance (lw: weight of lightness against hue / chroma)
+  const dRecipe = (a, b, lw = 1) => Math.hypot((a[0] - b[0]) * lw, a[1] - b[1], a[2] - b[2]);
+  const hueOf = (c) => (Math.atan2(c[2], c[1]) * 180) / Math.PI;
+  const hueGap = (a, b) => {
+    const d = Math.abs(hueOf(a) - hueOf(b)) % 360;
+    return d > 180 ? 360 - d : d;
+  };
 
   // Main colours of an image: k-means in Lab on a sample, near-white left out.
   // Returns [{ lab, rgb, share }] sorted from light to dark.
@@ -373,55 +394,125 @@
       .sort((a, b) => b.lab[0] - a.lab[0]);
   }
 
-  // Which ink each palette colour goes to: [{ ink (index into inksRgb), matched }]
-  function planRemap(palette, inksRgb) {
+  // Every recipe of up to maxInks inks (coverage levels from REMAP_LEVELS),
+  // with its printed colour. Cached per ink set.
+  const recipeCache = new Map();
+  function recipesFor(inksRgb, maxInks) {
+    const key = JSON.stringify([inksRgb, maxInks]);
+    if (recipeCache.has(key)) return recipeCache.get(key);
+    const inks = inksRgb.map((c) => c.map((v) => v / 255));
+    const k = inks.length;
+    const out = [];
+    const cov = new Array(k).fill(0);
+    const walk = (i, used) => {
+      if (i === k) {
+        if (!used) return;
+        const total = cov.reduce((a, v) => a + v, 0);
+        out.push({ cov: cov.slice(), used, total, lab: mixLab(inks, cov, [0, 0, 0]) });
+        return;
+      }
+      for (const v of REMAP_LEVELS) {
+        if (v > 0 && used >= maxInks) break;
+        cov[i] = v;
+        walk(i + 1, used + (v > 0 ? 1 : 0));
+      }
+      cov[i] = 0;
+    };
+    walk(0, 0);
+    if (recipeCache.size > 16) recipeCache.clear();
+    recipeCache.set(key, out);
+    return out;
+  }
+
+  // Recipe for each palette colour: [{ cov: [0..1 per ink], matched, ink }]
+  // matched = printed on a single ink that already looks like the colour;
+  // ink = the recipe's main ink (for the sidebar). maxInks: inks per colour
+  // (1 = every colour on one ink, 2 = overprints of two; near-blacks may add one).
+  function planRemap(palette, inksRgb, maxInks = 2) {
+    const k = inksRgb.length;
     const inkLab = inksRgb.map((c) => lab(c[0], c[1], c[2], [0, 0, 0]));
-    const plan = palette.map(() => ({ ink: -1, matched: false }));
+    const plan = palette.map(() => null);
     const used = new Set();
 
-    // 1. colours that clearly match an ink keep it
     palette.forEach((c, i) => {
-      let best = -1;
-      let bd = Infinity;
-      inkLab.forEach((l, j) => {
-        const d = dE(c.lab, l);
-        if (d < bd) {
-          bd = d;
-          best = j;
-        }
-      });
-      if (best >= 0 && bd < REMAP_MATCH_DE) {
-        plan[i] = { ink: best, matched: true };
-        used.add(best);
-      }
-    });
-
-    // 2. the rest, biggest first, go to the ink closest in lightness (light
-    //    colours → light inks, dark → dark), preferring inks nobody uses yet:
-    //    a yellow with no yellow ink lands on the lightest free ink. Colourful
-    //    leftovers always take a free ink first, so different colours of the
-    //    image stay on different inks (a light blue next to a pink doesn't
-    //    collapse onto the pink); greys and blacks just follow lightness.
-    const rest = palette
-      .map((c, i) => i)
-      .filter((i) => plan[i].ink < 0)
-      .sort((a, b) => palette[b].share - palette[a].share);
-    rest.forEach((i) => {
-      let best = 0;
+      const allowed = Math.min(k, maxInks + (maxInks > 1 && c.lab[0] < REMAP_DARK_L ? 1 : 0));
+      let best = null;
       let bc = Infinity;
-      inkLab.forEach((l, j) => {
-        const colourful = Math.hypot(palette[i].lab[1], palette[i].lab[2]) >= REMAP_NEUTRAL_C;
-        const bonus = used.has(j) ? 0 : colourful ? 100 : REMAP_FREE_BONUS;
-        const cost = Math.abs(l[0] - palette[i].lab[0]) - bonus;
+      let bd = Infinity;
+      let single = null; // closest single-ink recipe
+      let sd = Infinity;
+      for (const r of recipesFor(inksRgb, allowed)) {
+        const d = dRecipe(r.lab, c.lab);
+        const cost = d + REMAP_EXTRA_INK * (r.used - 1) + REMAP_INK_COST * r.total;
         if (cost < bc) {
           bc = cost;
-          best = j;
+          bd = d;
+          best = r;
         }
-      });
-      plan[i] = { ink: best, matched: false };
-      used.add(best);
+        if (r.used === 1) {
+          const ds = dRecipe(r.lab, c.lab);
+          if (ds < sd) {
+            sd = ds;
+            single = r;
+          }
+        }
+      }
+      // the image already uses one of the inks here: keep it pure, never rebuild it from others
+      const snapped = single && sd < REMAP_SNAP_DE;
+      if (snapped) best = single;
+      else if (!best || bd > REMAP_FAR_DE) return; // no recipe looks like it: fallback below
+      const main = best.cov.indexOf(Math.max(...best.cov));
+      plan[i] = { cov: best.cov.slice(), matched: snapped, ink: main };
+      best.cov.forEach((v, j) => v > 0 && used.add(j));
     });
+
+    // Fallback for colours no recipe resembles, biggest first: the ink closest
+    // in hue and then lightness (yellow with no yellow ink → pink, green with
+    // no yellow → blue, a dark green never lands on a bright yellow),
+    // with a small preference for inks nobody uses yet so different colours
+    // stay apart; neutrals follow lightness.
+    palette
+      .map((c, i) => i)
+      .filter((i) => !plan[i])
+      .sort((a, b) => palette[b].share - palette[a].share)
+      .forEach((i) => {
+        const c = palette[i];
+        const colourful = Math.hypot(c.lab[1], c.lab[2]) >= REMAP_NEUTRAL_C;
+        let best = 0;
+        let bc = Infinity;
+        inkLab.forEach((l, j) => {
+          const free = used.has(j) ? 0 : REMAP_FREE_HUE;
+          // hue (degrees) weighted by how colourful the colour is, plus lightness
+          const chroma = Math.hypot(c.lab[1], c.lab[2]);
+          const hue = colourful ? hueGap(c.lab, l) * Math.min(1, chroma / REMAP_HUE_C) : 0;
+          const cost = hue + Math.abs(l[0] - c.lab[0]) - free;
+          if (cost < bc) {
+            bc = cost;
+            best = j;
+          }
+        });
+        // as dark as the colour: the ink at 100 % if it is lighter, less otherwise
+        const strength = Math.min(1, Math.max(0.15, (100 - c.lab[0]) / Math.max(4, 100 - inkLab[best][0])));
+        const cov = new Array(k).fill(0);
+        cov[best] = strength;
+        plan[i] = { cov, matched: false, ink: best };
+        used.add(best);
+      });
     return plan;
+  }
+
+  // Printed colour of a recipe (for the sidebar)
+  function recipeRgb(inksRgb, cov) {
+    let r = 255;
+    let g = 255;
+    let b = 255;
+    inksRgb.forEach((c, i) => {
+      const a = cov[i];
+      r *= 1 - a + (a * c[0]) / 255;
+      g *= 1 - a + (a * c[1]) / 255;
+      b *= 1 - a + (a * c[2]) / 255;
+    });
+    return [r, g, b].map(Math.round);
   }
 
   const remapCache = new Map();
@@ -432,21 +523,9 @@
     const k = inksRgb.length;
     const N = REMAP_LUT_N;
     const data = new Float32Array(N * N * N * k);
-    // Strength reference: a matched colour prints 100 % at its own tone;
-    // re-assigned colours sharing an ink are graded so the darkest of them
-    // is 100 % and lighter ones lighter (yellow and blue on one pink stay
-    // apart). A colour alone on its ink also prints 100 %.
-    const refL = palette.map((c, i) => {
-      if (plan[i].matched) return c.lab[0];
-      let L = c.lab[0];
-      palette.forEach((o, j) => {
-        if (!plan[j].matched && plan[j].ink === plan[i].ink) L = Math.min(L, o.lab[0]);
-      });
-      return L;
-    });
-    // anchors: every palette colour plus the paper, which prints no ink
-    const anchors = palette.map((c, i) => ({ lab: c.lab, ink: plan[i].ink, refL: refL[i] }));
-    anchors.push({ lab: PAPER_LAB, ink: -1, refL: 100, sigma: REMAP_PAPER_SIGMA });
+    // anchors: every palette colour (with its recipe) plus the paper, which prints no ink
+    const anchors = palette.map((c, i) => ({ lab: c.lab, cov: plan[i].cov }));
+    anchors.push({ lab: PAPER_LAB, cov: null, sigma: REMAP_PAPER_SIGMA });
     const t = [0, 0, 0];
     const s = 255 / (N - 1);
     const w = new Float64Array(anchors.length);
@@ -456,17 +535,18 @@
           lab(r * s, g * s, b * s, t);
           let wsum = 0;
           anchors.forEach((a, i) => {
-            const d = dE(t, a.lab);
+            const d = a.cov ? dRecipe(t, a.lab, REMAP_ANCHOR_L) : dE(t, a.lab); // the paper: full ΔE
             const sg = a.sigma || REMAP_SIGMA;
             w[i] = Math.exp(-(d * d) / (2 * sg * sg)) + 1e-12;
             wsum += w[i];
           });
           const o = ((r * N + g) * N + b) * k;
           anchors.forEach((a, i) => {
-            if (a.ink < 0) return;
-            // strength: how dark this pixel is relative to its colour's reference
-            const strength = Math.min(1, Math.max(0, (100 - t[0]) / Math.max(4, 100 - a.refL)));
-            data[o + a.ink] += (w[i] / wsum) * strength;
+            if (!a.cov) return;
+            // strength: how dark this pixel is relative to its colour (1 = the colour itself)
+            const strength = Math.min(REMAP_MAX_STRENGTH, Math.max(0, (100 - t[0]) / Math.max(4, 100 - a.lab[0])));
+            const f = (w[i] / wsum) * strength;
+            for (let j = 0; j < k; j++) if (a.cov[j]) data[o + j] += f * a.cov[j];
           });
           for (let i = 0; i < k; i++) data[o + i] = Math.min(1, data[o + i]);
         }
@@ -506,5 +586,5 @@
     return out;
   }
 
-  root.RisoSep = { buildLUT, autoInkMaps, cmykInkMap, lab, mixLab, LUT_N, extractPalette, planRemap, remapInkMaps };
+  root.RisoSep = { buildLUT, autoInkMaps, cmykInkMap, lab, mixLab, LUT_N, extractPalette, planRemap, recipeRgb, remapInkMaps };
 })(typeof window !== "undefined" ? window : globalThis);

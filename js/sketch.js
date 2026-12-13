@@ -51,7 +51,8 @@ const state = {
   // designs ({ kind: dots | lines | grid | img, img }), pattern spacing and line weight (mm),
   // layer uids for the patterns and the cut marks
   notebook: { size: "A6", bleed: 3, covers: [], inside: [], spacing: 5, weight: 0.2, ink: "auto", marks: "auto" },
-  remap: false, // auto mode: false = mix inks, true = send each image colour to one ink (reassign)
+  remap: false, // auto mode: false = mix inks, true = each image colour gets a flat riso recipe (reassign)
+  remapInks: 2, // reassign: inks per colour (1 = one ink each, 2 = overprints of two)
   colorRules: [], // eyedropper replacements, see recolor.js: { id, rgb, target: uid | "paper", tol }
   workshop: "lab360", // default: Lab360 UDP inks (inks.js)
   mode: "auto", // auto | cmyk | rgb
@@ -453,7 +454,7 @@ function buildWorkImage() {
 
 // Ink coverage per layer (Uint8ClampedArray, 255 = full ink), see separation.js.
 // wanted(i) = false skips layers that won't be used (hidden layers on export).
-// Reassign: main colours of the current source and the ink each goes to.
+// Reassign: main colours of the current source and the recipe each gets.
 // The palette is kept per source so the preview and the 300 dpi export use
 // the same one. A flipbook takes it from all of its frames (not just the sheet
 // on screen), so a colour that only shows up later in the animation still
@@ -464,33 +465,38 @@ function remapFor(px, n, inks) {
   const nb = state.project === "notebook" && notebookHasDesigns();
   const key = flip ? flipFrames : nb ? notebookSampleKey() : srcImg;
   if (remapState.key !== key) {
-    const maxColors = Math.min(8, state.layers.length + 3);
+    const maxColors = 12; // enough to tell apart greens, reds, browns… of an illustration
     const sample = flip ? flipFramesSample() : nb ? notebookSample() : { px, n };
     remapState = { key, palette: RisoSep.extractPalette(sample.px, sample.n, maxColors), plan: [], inks: [] };
   }
-  remapState.plan = RisoSep.planRemap(remapState.palette, inks);
+  remapState.plan = RisoSep.planRemap(remapState.palette, inks, state.remapInks);
   remapState.inks = inks;
   return remapState;
 }
 
-// Sidebar: detected colour → ink
+// Sidebar: detected colour → how it prints (recipe colour + the inks it uses)
 function renderRemapList() {
   const list = $("remap-list");
   const show = state.mode === "auto" && state.remap && srcImg && remapState.palette.length;
   list.hidden = !show;
+  $("row-remap-inks").hidden = !(state.mode === "auto" && state.remap);
   if (!show) return;
   const hex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
   list.innerHTML = remapState.palette
     .map((c, i) => {
       const p = remapState.plan[i];
-      const L = p && state.layers[p.ink];
-      if (!L) return "";
-      const ink = inkBySlug(L.ink);
-      const how = p.matched ? "se queda en" : "pasa a";
-      return `<span class="remap-item" title="${hex(c.rgb)} ${how} ${ink.name} · ${Math.round(c.share * 100)} % de lo que lleva tinta">
+      if (!p || p.cov.length !== state.layers.length) return "";
+      const parts = p.cov
+        .map((v, j) => (v > 0 ? { ink: inkBySlug(state.layers[j].ink), v } : null))
+        .filter(Boolean);
+      const recipe = parts.map(({ ink, v }) => `${ink.name} ${Math.round(v * 100)} %`).join(" + ");
+      const how = p.matched ? "se queda en" : "se imprime con";
+      const dots = parts.map(({ ink }) => `<span class="remap-dot" style="background:${ink.hex}"></span>`).join("");
+      return `<span class="remap-item" title="${hex(c.rgb)} ${how} ${recipe} · ${Math.round(c.share * 100)} % de lo que lleva tinta">
         <span class="swatch swatch-square" style="background:${hex(c.rgb)}"></span>
         <span class="ms" aria-hidden="true">arrow_forward</span>
-        <span class="swatch" style="background:${ink.hex}"></span></span>`;
+        <span class="swatch" style="background:${hex(RisoSep.recipeRgb(remapState.inks, p.cov))}"></span>
+        <span class="remap-dots">${dots}</span></span>`;
     })
     .join("");
 }
@@ -1363,6 +1369,13 @@ function bindUI() {
     syncUI();
     schedule(STAGE.REBUILD);
   });
+  onPick("toggle-remap-inks", (v) => {
+    const n = parseInt(v, 10);
+    if (n === state.remapInks) return;
+    state.remapInks = n;
+    syncUI();
+    schedule(STAGE.REBUILD);
+  });
 
   // Layers
   $("btn-add-layer").addEventListener("click", () => {
@@ -1532,6 +1545,7 @@ function syncUI() {
   setActive("toggle-workshop", state.workshop);
   setActive("group-mode", state.mode);
   setActive("toggle-remap", state.remap ? "remap" : "mix");
+  setActive("toggle-remap-inks", state.remapInks);
   $("row-remap").hidden = state.mode !== "auto";
   renderRemapList();
   setActive("toggle-format", state.format);

@@ -987,6 +987,19 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   color: var(--blue-60);
 }
 
+/* inks a recipe uses, as small dots */
+.remap-dots {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.remap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
 /* ── EYEDROPPER / COLOR RULES ────────────────── */
 
 #btn-eyedropper.on {

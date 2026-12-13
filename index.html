@@ -272,7 +272,14 @@
                 <span class="row-label">Colores</span>
                 <div class="seg" id="toggle-remap">
                   <button class="seg-btn" type="button" data-value="mix" title="mezcla tus tintas para aproximar cada color">Mezclar</button>
-                  <button class="seg-btn" type="button" data-value="remap" title="cambia cada color de la imagen por una de tus tintas, del más claro al más oscuro">Reasignar</button>
+                  <button class="seg-btn" type="button" data-value="remap" title="cada color de la imagen pasa a tus tintas planas: si una tinta ya se parece queda solo en ella; si no, se arma sobreimprimiendo pocas tintas">Reasignar</button>
+                </div>
+              </div>
+              <div class="row" id="row-remap-inks" hidden>
+                <span class="row-label">Por color</span>
+                <div class="seg" id="toggle-remap-inks">
+                  <button class="seg-btn" type="button" data-value="1" title="cada color en una sola tinta">1 tinta</button>
+                  <button class="seg-btn" type="button" data-value="2" title="sobreimprime hasta 2 tintas (verde = azul + amarillo); los casi negros pueden usar 3">2 tintas</button>
                 </div>
               </div>
               <div class="remap-list" id="remap-list" aria-label="colores detectados y su tinta"></div>
@@ -556,7 +563,7 @@
         </li>
         <li>
           <span class="step-num">02</span>
-          <div><b>Tintas.</b> Elige el taller y una tinta por capa: cada capa es un tambor de la riso. <em>Auto · Mezclar</em> combina tus tintas para acercarse a los colores de la imagen; <em>Auto · Reasignar</em> cambia cada color de la imagen por una de tus tintas (si no elegiste amarillo, el amarillo pasa a tu tinta más clara). Con el <em>cuentagotas</em> mandas un color de la imagen a una tinta o al papel.</div>
+          <div><b>Tintas.</b> Elige el taller y una tinta por capa: cada capa es un tambor de la riso. <em>Auto · Mezclar</em> combina tus tintas para acercarse a los colores de la imagen; <em>Auto · Reasignar</em> pasa cada color de la imagen a tus tintas planas: si una tinta ya se parece queda solo en ella, si no se arma sobreimprimiendo (verde = azul + amarillo). Con el <em>cuentagotas</em> mandas un color de la imagen a una tinta o al papel.</div>
         </li>
         <li>
           <span class="step-num">03</span>
